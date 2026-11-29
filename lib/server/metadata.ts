@@ -41,9 +41,10 @@ export async function fetchMetadata(url: URL): Promise<MetadataResult> {
     }
   }
 
-  // Facebook n'a pas d'oEmbed public : on interroge le service yt-dlp de
-  // secours pour un vrai titre / une vraie duree (best-effort, jamais bloquant).
-  if (platform === "facebook") {
+  // Facebook et Instagram n'ont pas d'oEmbed public exploitable : on interroge
+  // le service yt-dlp de secours pour un vrai titre / une vraie duree
+  // (best-effort, jamais bloquant).
+  if (platform === "facebook" || platform === "instagram") {
     const info = await fetchFallbackInfo(url.toString());
     if (info) {
       title = info.title;

@@ -150,19 +150,34 @@ export async function fetchFallbackInfo(
   }
 }
 
+/**
+ * Plateformes que l'extracteur principal (Cobalt) refuse systematiquement :
+ * on gagne un aller-retour inutile en passant directement au repli yt-dlp.
+ */
+function unsupportedByPrimary(pageUrl: string): boolean {
+  if (process.env.EXTRACT_PROVIDER !== "cobalt") return false;
+  try {
+    return /(^|\.)(facebook\.com|fb\.watch|fb\.me)$/.test(new URL(pageUrl).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export async function extractMediaUrl(pageUrl: string, options: ExtractOptions): Promise<ExtractResult> {
   if (!extractorConfigured()) {
     throw new ExtractError("Extracteur non configure.");
   }
   let primaryError: unknown = null;
   let fallbackError: unknown = null;
-  try {
-    if (process.env.EXTRACT_PROVIDER === "cobalt") {
-      return await extractViaCobalt(process.env.EXTRACT_API_URL as string, pageUrl, options);
+  if (!unsupportedByPrimary(pageUrl)) {
+    try {
+      if (process.env.EXTRACT_PROVIDER === "cobalt") {
+        return await extractViaCobalt(process.env.EXTRACT_API_URL as string, pageUrl, options);
+      }
+      return await extractViaRapidApi(pageUrl, options);
+    } catch (err) {
+      primaryError = err;
     }
-    return await extractViaRapidApi(pageUrl, options);
-  } catch (err) {
-    primaryError = err;
   }
   // Repli : service yt-dlp compatible Cobalt (ex. Facebook, qui exige une
   // session pour etre accessible depuis une IP de datacenter).
