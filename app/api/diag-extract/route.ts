@@ -38,7 +38,7 @@ async function probe(base: string): Promise<Record<string, unknown>> {
   try {
     const res = await fetch(base, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         url: TEST_URL,
         downloadMode: "auto",
