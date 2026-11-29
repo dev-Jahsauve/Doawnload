@@ -136,14 +136,19 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
     e.preventDefault();
     setError("");
 
-    if (!isSupportedUrl(url)) {
+    const trimmed = url.trim();
+    if (!trimmed) {
+      setError("Colle d'abord le lien de la vidéo dans le champ ci-dessus.");
+      return;
+    }
+    if (!isSupportedUrl(trimmed)) {
       setError("Ce lien ne provient pas d'une plateforme supportée. Colle un lien de vidéo partagée publiquement.");
       return;
     }
 
     setPhase("analyzing");
     try {
-      const { info: analyzed } = await api.analyze(url);
+      const { info: analyzed } = await api.analyze(trimmed);
       if (analyzed.formats.length === 0) {
         setError("Aucun format exploitable pour ce contenu.");
         setPhase("idle");
