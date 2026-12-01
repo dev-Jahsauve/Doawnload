@@ -124,6 +124,18 @@ def ytdlp_common_args():
     return args
 
 
+def is_youtube(url):
+    host = (urlparse(url).hostname or "").lower()
+    return host in ("youtube.com", "www.youtube.com", "m.youtube.com",
+                    "music.youtube.com", "youtu.be")
+
+
+def ytdlp_youtube_retry_args():
+    """Client web_safari : le seul qui sert des flux completes depuis une IP
+    de datacenter quand le client par defaut n'en expose aucune (SABR/PO token)."""
+    return ["--extractor-args", "youtube:player_client=web_safari"]
+
+
 def validate_url(raw):
     try:
         u = urlparse(raw.strip())
@@ -137,12 +149,18 @@ def validate_url(raw):
 
 
 def ytdlp_json(url):
-    """Metadonnees completes (-J)."""
+    """Metadonnees completes (-J), avec repli client YouTube si besoin."""
     cmd = ytdlp_common_args() + ["-J", url]
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=90)
     except subprocess.TimeoutExpired:
         raise ApiError("error.api.fetch.timeout", 504)
+    if r.returncode != 0 and is_youtube(url):
+        cmd = ytdlp_common_args() + ytdlp_youtube_retry_args() + ["-J", url]
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            raise ApiError("error.api.fetch.timeout", 504)
     if r.returncode != 0:
         tail = r.stderr.decode("utf-8", "replace")[-400:]
         print("[ytdlp-json] echec:", tail, flush=True)
@@ -202,17 +220,25 @@ def download_to_file(url, fmt, mode):
     """Telecharge dans un dossier temporaire, renvoie (chemin, content_type)."""
     tmp = tempfile.mkdtemp(prefix="sd-")
     out_tpl = os.path.join(tmp, "out.%(ext)s")
-    cmd = ytdlp_common_args() + ["-f", fmt, "--print", "after_move:filepath", "-o", out_tpl]
+    base_cmd = ytdlp_common_args() + ["-f", fmt, "--print", "after_move:filepath", "-o", out_tpl]
     if has_ffmpeg():
-        cmd += ["--merge-output-format", "mp4"]
+        base_cmd += ["--merge-output-format", "mp4"]
         if mode == "audio":
-            cmd += ["-x", "--audio-format", "mp3", "--audio-quality", "5"]
-    cmd.append(url)
+            base_cmd += ["-x", "--audio-format", "mp3", "--audio-quality", "5"]
+    cmd = base_cmd + [url]
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=900)
     except subprocess.TimeoutExpired:
         shutil.rmtree(tmp, ignore_errors=True)
         raise ApiError("error.api.fetch.timeout", 504)
+    if r.returncode != 0 and is_youtube(url):
+        # Repli client web_safari : souvent le seul a servir des formats depuis une IP de datacenter.
+        cmd = base_cmd + ytdlp_youtube_retry_args() + [url]
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=900)
+        except subprocess.TimeoutExpired:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ApiError("error.api.fetch.timeout", 504)
     if r.returncode != 0:
         shutil.rmtree(tmp, ignore_errors=True)
         tail = r.stderr.decode("utf-8", "replace")[-300:]
