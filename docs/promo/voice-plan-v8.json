@@ -1,0 +1,26 @@
+{
+ "k1": {
+  "wav": "/tmp/promo/k1-v8.wav",
+  "dur": 8.93
+ },
+ "k2": {
+  "wav": "/tmp/promo/k2-v8.wav",
+  "dur": 7.42
+ },
+ "k3": {
+  "wav": "/tmp/promo/k3-v8.wav",
+  "dur": 9.72
+ },
+ "k4": {
+  "wav": "/tmp/promo/k4-v8.wav",
+  "dur": 6.98
+ },
+ "k5": {
+  "wav": "/tmp/promo/k5-v8.wav",
+  "dur": 6.14
+ },
+ "k6": {
+  "wav": "/tmp/promo/k6-v8.wav",
+  "dur": 9.14
+ }
+}
