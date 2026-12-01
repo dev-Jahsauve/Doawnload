@@ -51,10 +51,11 @@ ALLOWED_HOSTS = {
 
 
 class ApiError(Exception):
-    def __init__(self, code, status=400):
+    def __init__(self, code, status=400, detail=""):
         super().__init__(code)
         self.code = code
         self.status = status
+        self.detail = detail
 
 
 def prepare_cookies_file():
@@ -144,9 +145,10 @@ def ytdlp_json(url):
     if r.returncode != 0:
         tail = r.stderr.decode("utf-8", "replace")[-400:]
         print("[ytdlp-json] echec:", tail, flush=True)
-        if "log-in" in tail or "cookies" in tail.lower() or "login" in tail.lower():
-            raise ApiError("error.api.fetch.auth_required")
-        raise ApiError("error.api.fetch.fail")
+        low = tail.lower()
+        if "log-in" in low or "sign in" in low or "login required" in low or "please log in" in low:
+            raise ApiError("error.api.fetch.auth_required", detail=tail)
+        raise ApiError("error.api.fetch.fail", detail=tail)
     try:
         return json.loads(r.stdout.decode("utf-8", "replace"))
     except Exception:
@@ -214,7 +216,7 @@ def download_to_file(url, fmt, mode):
         shutil.rmtree(tmp, ignore_errors=True)
         tail = r.stderr.decode("utf-8", "replace")[-300:]
         print("[tunnel] echec:", tail, flush=True)
-        raise ApiError("error.api.fetch.fail")
+        raise ApiError("error.api.fetch.fail", detail=tail)
     path = ""
     for line in r.stdout.decode("utf-8", "replace").strip().splitlines():
         if os.path.exists(line.strip()):
@@ -291,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 payload = read_tunnel_payload(q.get("p", [""])[0], q.get("s", [""])[0])
             except ApiError as e:
-                return self._send_json({"status": "error", "error": {"code": e.code}}, e.status)
+                return self._send_json({"status": "error", "error": {"code": e.code, "detail": e.detail}}, e.status)
             tmp, path, ctype = download_to_file(
                 payload["u"], payload["f"], payload.get("m", "video"))
             try:
@@ -328,7 +330,7 @@ class Handler(BaseHTTPRequestHandler):
                     "thumbnail": meta.get("thumbnail") or "",
                 })
             except ApiError as e:
-                return self._send_json({"status": "error", "error": {"code": e.code}}, e.status)
+                return self._send_json({"status": "error", "error": {"code": e.code, "detail": e.detail}}, e.status)
         if urlparse(self.path).path != "/":
             return self._send_json({"status": "error", "error": {"code": "error.api.not_found"}}, 404)
 
@@ -343,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
             tunnel = make_tunnel_url(self._base_url(), url, fmt, mode, filename)
             return self._send_json({"status": "tunnel", "url": tunnel, "filename": filename})
         except ApiError as e:
-            return self._send_json({"status": "error", "error": {"code": e.code, "text": e.code}}, e.status)
+            return self._send_json({"status": "error", "error": {"code": e.code, "text": e.code, "detail": e.detail}}, e.status)
         except Exception as exc:  # filet de securite
             print("[post] erreur inattendue:", repr(exc), flush=True)
             return self._send_json(
