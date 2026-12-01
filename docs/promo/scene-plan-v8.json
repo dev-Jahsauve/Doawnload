@@ -1,0 +1,35 @@
+{
+ "total": 58.23,
+ "scenes": [
+  {
+   "key": "k1",
+   "dur": 10.33,
+   "voice_start": 0.6
+  },
+  {
+   "key": "k2",
+   "dur": 8.72,
+   "voice_start": 10.93
+  },
+  {
+   "key": "k3",
+   "dur": 11.22,
+   "voice_start": 19.65
+  },
+  {
+   "key": "k4",
+   "dur": 8.38,
+   "voice_start": 30.87
+  },
+  {
+   "key": "k5",
+   "dur": 7.64,
+   "voice_start": 39.25
+  },
+  {
+   "key": "k6",
+   "dur": 11.94,
+   "voice_start": 46.89
+  }
+ ]
+}
