@@ -43,6 +43,7 @@ ALLOWED_HOSTS = {
     "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be",
     "facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com",
     "fb.watch", "fb.me",
+    "instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am",
     "tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com",
 }
 
