@@ -157,7 +157,11 @@ export async function fetchFallbackInfo(
 function unsupportedByPrimary(pageUrl: string): boolean {
   if (process.env.EXTRACT_PROVIDER !== "cobalt") return false;
   try {
-    return /(^|\.)(facebook\.com|fb\.watch|fb\.me)$/.test(new URL(pageUrl).hostname.toLowerCase());
+    // Le fournisseur principal refuse systematiquement Facebook et YouTube :
+    // on evite un aller-retour voue a l'echec avant le repli yt-dlp.
+    return /(^|\.)(facebook\.com|fb\.watch|fb\.me|youtube\.com|youtu\.be)$/.test(
+      new URL(pageUrl).hostname.toLowerCase(),
+    );
   } catch {
     return false;
   }
