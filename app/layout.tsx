@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import "./globals.css";
+import ChatAssistant from "@/components/ChatAssistant";
 import Footer from "@/components/Footer";
 import InstallPwa from "@/components/InstallPwa";
 import Logo from "@/components/Logo";
@@ -64,6 +65,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         <main className="flex-1">{children}</main>
         <Footer />
+        <ChatAssistant />
       </body>
     </html>
   );
