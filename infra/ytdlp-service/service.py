@@ -60,6 +60,11 @@ def has_ffmpeg():
 
 def ytdlp_common_args():
     args = [YT_DLP, "--no-playlist", "--no-warnings", "--no-progress", "--no-check-certificates"]
+    # Runtime JavaScript explicite : par defaut yt-dlp n'active que deno, absent
+    # de l'image ; node est installe dans le Dockerfile (challenge "n" YouTube).
+    node = shutil.which("node")
+    if node:
+        args += ["--js-runtimes", f"node:{node}"]
     if COOKIES_PATH and os.path.exists(COOKIES_PATH):
         args += ["--cookies", COOKIES_PATH]
     return args
