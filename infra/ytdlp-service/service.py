@@ -156,6 +156,37 @@ def start_pot_server():
     print("[pot]", POT_STATUS, flush=True)
 
 
+def debug_diagnostics():
+    """Diagnostic complet, protege par TUNNEL_SECRET (endpoint /debug temporaire).
+    Teste la generation de jeton PO, puis une extraction YouTube verbeuse."""
+    out = {}
+    # 1. Le serveur bgutil genere-t-il reellement un jeton ?
+    try:
+        t0 = time.time()
+        req = urllib.request.Request(
+            f"{POT_URL}/get_pot",
+            data=json.dumps({"content_binding": "diagnostic"}).encode(),
+            headers={"Content-Type": "application/json"})
+        resp = json.loads(urllib.request.urlopen(req, timeout=60).read().decode())
+        out["pot_token"] = "ok" if resp.get("poToken") else f"reponse inattendue: {str(resp)[:200]}"
+        out["pot_token_ms"] = int((time.time() - t0) * 1000)
+    except Exception as exc:
+        out["pot_token"] = f"echec: {exc!r}"
+    # 2. Extraction YouTube verbeuse : lignes PO token + fin de stderr
+    cmd = ytdlp_common_args() + ["-v", "--simulate", "https://youtu.be/GwWZ0qIIsCc"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=120)
+        err = r.stderr.decode("utf-8", "replace")
+        pot_lines = [l for l in err.splitlines()
+                     if "pot" in l.lower() or "token" in l.lower() or "bgutil" in l.lower()]
+        out["ytdlp_rc"] = r.returncode
+        out["pot_log"] = pot_lines[-15:]
+        out["stderr_tail"] = err[-700:]
+    except Exception as exc:
+        out["ytdlp"] = f"echec: {exc!r}"
+    return out
+
+
 def recheck_pot():
     """Re-teste le serveur PO token s'il n'etait pas pret au demarrage :
     un ping de sante (UptimeRobot) suffit a l'activer plus tard."""
@@ -378,6 +409,12 @@ class Handler(BaseHTTPRequestHandler):
                 "pot_status": POT_STATUS,
                 "ffmpeg": has_ffmpeg(),
             })
+        if parsed.path == "/debug":
+            q = parse_qs(parsed.query)
+            if not hmac.compare_digest(q.get("key", [""])[0], TUNNEL_SECRET):
+                return self._send_json({"status": "error", "error": {"code": "error.api.tunnel.invalid"}}, 403)
+            recheck_pot()
+            return self._send_json({"status": "ok", "debug": debug_diagnostics()})
         if parsed.path == "/tunnel":
             q = parse_qs(parsed.query)
             try:
