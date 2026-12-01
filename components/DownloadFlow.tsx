@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ApiError, api, type VideoFormat, type VideoInfo } from "@/lib/api";
 import { isSupportedUrl } from "@/lib/platforms";
+import Link from "next/link";
 import { addHistory } from "@/lib/history";
 import { BrandSignature } from "./BrandSignature";
 import ProgressBar from "./ProgressBar";
@@ -11,6 +12,56 @@ import VideoPreview from "./VideoPreview";
 import { ArrowDownIcon, LinkIcon } from "./icons";
 
 type Phase = "idle" | "analyzing" | "ready" | "working" | "done";
+
+/**
+ * Traduction des erreurs techniques en messages naturels, avec une solution.
+ * Le detail brut du serveur reste disponible pour le signalement via le chat.
+ */
+function humanizeError(raw: string): { message: string; detail?: string } {
+  const norm = raw.toLowerCase();
+  if (norm.includes("limite") || norm.includes("429")) {
+    return {
+      message:
+        "Tu as atteint la limite de telechargements pour cette heure (10 par heure, pour garder le site rapide pour tout le monde). Reessaie un peu plus tard !",
+    };
+  }
+  if (norm.includes("plateforme") || norm.includes("support")) {
+    return {
+      message:
+        "Ce lien ne provient pas d'une plateforme supportee. SmartDownload fonctionne avec YouTube, Facebook, Instagram et TikTok — verifie que tu as bien colle un lien de l'une de ces applications.",
+    };
+  }
+  if (norm.includes("log-in") || norm.includes("sign in") || norm.includes("login required") || norm.includes("prive") || norm.includes("private")) {
+    return {
+      message:
+        "Ce contenu demande une connexion ou est prive : seules les videos publiques peuvent etre telechargees. Essaye un autre lien, ou verifie que la video est visible sans compte.",
+    };
+  }
+  if (norm.includes("format") || norm.includes("no formats")) {
+    return {
+      message:
+        "Oups, aucune qualite exploitable pour ce contenu precis (il est parfois protege ou limite par la plateforme). Essaie un autre lien, ou retente dans quelques minutes.",
+    };
+  }
+  if (norm.includes("indisponible") || norm.includes("timeout") || norm.includes("503") || norm.includes("refus")) {
+    return {
+      message:
+        "Le service d'extraction est momentanement indisponible (il se met en veille entre deux utilisations pour economiser les ressources). Attends une trentaine de secondes puis retente — ca remarche tout seul.",
+    };
+  }
+  if (norm.includes("extraction a refuse") || norm.includes("refuse ce lien")) {
+    return {
+      message:
+        "Ce lien n'a pas pu etre traite. Verifie qu'il s'agit bien d'une publication publique (post, reel ou video) et retente. Si le probleme persiste, signale-le moi avec le bouton de chat en bas a droite !",
+      detail: raw,
+    };
+  }
+  return {
+    message:
+      "Une erreur inattendue est survenue. Reessaie dans un instant — si ca persiste, utilise le chat en bas a droite pour me le signaler.",
+    detail: raw,
+  };
+}
 
 interface DownloadFlowProps {
   onDownloadSettled?: () => void;
@@ -23,7 +74,7 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
   const [format, setFormat] = useState<VideoFormat | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState(0);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; detail?: string } | null>(null);
   const jobIdRef = useRef<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const directCleanupRef = useRef<(() => void) | null>(null);
@@ -82,7 +133,7 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
   const startDownload = useCallback(async () => {
     if (!info || !format) return;
     setPhase("working");
-    setError("");
+    setError(null);
     setProgress(0);
 
     try {
@@ -118,7 +169,7 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
             window.location.href = `/api/jobs/${jobId}/file`;
           } else if (job.state === "failed") {
             stopPolling();
-            setError(job.failedReason || "Le téléchargement a échoué.");
+            setError(humanizeError(job.failedReason || "Le téléchargement a échoué."));
             setPhase("ready");
           }
         } catch {
@@ -127,22 +178,32 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
       }, 1200);
       pollRef.current = poll;
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Connexion au serveur impossible.");
+      setError(
+        humanizeError(
+          err instanceof ApiError ? err.message : "Connexion au serveur impossible.",
+        ),
+      );
       setPhase("ready");
     }
   }, [format, info, onDownloadSettled, url, watchDirectDownload]);
 
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
+    setError(null);
 
     const trimmed = url.trim();
     if (!trimmed) {
-      setError("Colle d'abord le lien de la vidéo dans le champ ci-dessus.");
+      setError({
+        message:
+          "Oups, le champ est vide ! Colle d'abord le lien de la vidéo (copie-le depuis YouTube, Facebook, Instagram ou TikTok avec le bouton Partager puis Copier le lien), puis clique sur Analyser.",
+      });
       return;
     }
     if (!isSupportedUrl(trimmed)) {
-      setError("Ce lien ne provient pas d'une plateforme supportée. Colle un lien de vidéo partagée publiquement.");
+      setError({
+        message:
+          "Hmm, ce lien ne ressemble pas à une vidéo des plateformes supportées. SmartDownload fonctionne avec YouTube, Facebook, Instagram et TikTok. Ouvre la vidéo sur l'une de ces apps, copie son lien, puis colle-le ici.",
+      });
       return;
     }
 
@@ -150,7 +211,10 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
     try {
       const { info: analyzed } = await api.analyze(trimmed);
       if (analyzed.formats.length === 0) {
-        setError("Aucun format exploitable pour ce contenu.");
+        setError({
+          message:
+            "Ce contenu existe mais aucune qualité exploitable n'a été trouvée (il est parfois protégé par la plateforme). Essaie un autre lien ou retente dans quelques minutes.",
+        });
         setPhase("idle");
         return;
       }
@@ -158,7 +222,13 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
       setProgress(0);
       setPhase("ready");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Analyse impossible pour le moment.");
+      setError(
+        humanizeError(
+          err instanceof ApiError
+            ? err.message
+            : "Analyse impossible pour le moment. Vérifie ta connexion internet et retente.",
+        ),
+      );
       setPhase("idle");
     }
   };
@@ -171,14 +241,14 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
     setInfo(null);
     setFormat(null);
     setProgress(0);
-    setError("");
+    setError(null);
     setPhase("idle");
     onReset?.();
   };
 
   const pickFormat = (f: VideoFormat) => {
     setFormat(f);
-    setError("");
+    setError(null);
   };
 
   return (
@@ -246,6 +316,31 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
                     : "Téléchargement en cours..."
               }
             />
+            {phase === "done" && (
+              <details className="mt-4 rounded-xl border border-line bg-bg px-4 py-3">
+                <summary className="cursor-pointer text-sm font-medium">
+                  Où est mon fichier ?
+                </summary>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-relaxed text-muted">
+                  <li>
+                    <span className="font-medium text-ink">Sur Android :</span> la notification de
+                    téléchargement en haut de l&apos;écran, ou l&apos;application Fichiers (dossier
+                    Download). Les vidéos apparaissent aussi dans ta galerie (Photos).
+                  </li>
+                  <li>
+                    <span className="font-medium text-ink">Sur iPhone :</span> l&apos;application
+                    Fichiers, dossier Téléchargements.
+                  </li>
+                  <li>
+                    <span className="font-medium text-ink">Sur ordinateur :</span> le dossier
+                    Téléchargements de ton navigateur.
+                  </li>
+                </ul>
+                <Link href="/historique" className="mt-2 inline-block text-xs font-medium text-accent underline-offset-4 hover:underline">
+                  Voir l&apos;historique de mes téléchargements →
+                </Link>
+              </details>
+            )}
             <div className="mt-4 flex items-center justify-between">
               <button type="button" onClick={reset} className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline">
                 Nouveau téléchargement
@@ -285,15 +380,21 @@ export default function DownloadFlow({ onDownloadSettled, onReset }: DownloadFlo
       )}
 
       {error && (
-        <motion.p
+        <motion.div
           key="error"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
           role="alert"
         >
-          {error}
-        </motion.p>
+          {error.message}
+          {error.detail && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-xs opacity-70">Détails techniques</summary>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-[11px] opacity-70">{error.detail}</pre>
+            </details>
+          )}
+        </motion.div>
       )}
     </div>
   );

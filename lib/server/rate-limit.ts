@@ -29,24 +29,38 @@ export interface RateLimitResult {
   resetInSeconds: number;
 }
 
-export async function consumeDownloadSlot(ip: string): Promise<RateLimitResult> {
-  const key = `smartdownload:ratelimit:${ip}`;
+/**
+ * Slot generique : permet de limiter aussi le chat et la supervision sans
+ * toucher au quota de telechargement (cles distinctes en Upstash).
+ */
+export async function consumeSlot(
+  ip: string,
+  scope: string,
+  max: number,
+  windowSeconds: number,
+): Promise<RateLimitResult> {
+  const key = `smartdownload:ratelimit:${scope}:${ip}`;
   const count = await upstashFetch(`incr/${key}`);
   if (count !== null) {
-    if (count === 1) await upstashFetch(`expire/${key}/${WINDOW_SECONDS}`);
-    const ttl = (await upstashFetch(`ttl/${key}`)) ?? WINDOW_SECONDS;
-    return { allowed: count <= MAX, resetInSeconds: ttl };
+    if (count === 1) await upstashFetch(`expire/${key}/${windowSeconds}`);
+    const ttl = (await upstashFetch(`ttl/${key}`)) ?? windowSeconds;
+    return { allowed: count <= max, resetInSeconds: ttl };
   }
 
+  const memKey = `${scope}:${ip}`;
   const now = Date.now();
-  const entry = memory.get(ip);
+  const entry = memory.get(memKey);
   if (!entry || now > entry.reset) {
-    memory.set(ip, { count: 1, reset: now + WINDOW_SECONDS * 1000 });
-    return { allowed: true, resetInSeconds: WINDOW_SECONDS };
+    memory.set(memKey, { count: 1, reset: now + windowSeconds * 1000 });
+    return { allowed: true, resetInSeconds: windowSeconds };
   }
   entry.count += 1;
   return {
-    allowed: entry.count <= MAX,
+    allowed: entry.count <= max,
     resetInSeconds: Math.max(1, Math.round((entry.reset - now) / 1000)),
   };
+}
+
+export async function consumeDownloadSlot(ip: string): Promise<RateLimitResult> {
+  return consumeSlot(ip, "download", MAX, WINDOW_SECONDS);
 }
