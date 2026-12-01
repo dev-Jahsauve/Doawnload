@@ -64,6 +64,8 @@ def prepare_cookies_file():
     Un collage dans une interface web transforme souvent les tabulations en
     espaces ; yt-dlp exige des tabulations. Les valeurs de cookies etant
     URL-encodees (sans espace interne), on reconstruit chaque ligne.
+    Le resultat est toujours copie dans un fichier temporaire inscriptible :
+    /etc/secrets est en lecture seule et yt-dlp reecrit le jar.
     """
     global COOKIES_EFFECTIVE_PATH, COOKIES_STATS
     if not COOKIES_PATH or not os.path.exists(COOKIES_PATH):
@@ -89,13 +91,12 @@ def prepare_cookies_file():
                 out.append(line)
         data_lines = [l for l in out if l.strip() and not l.lstrip().startswith("#")]
         has_session = any("PSID" in l or "LOGIN_INFO" in l for l in data_lines)
-        if repaired:
-            fd, tmp = tempfile.mkstemp(prefix="cookies-", suffix=".txt")
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write("\n".join(out) + "\n")
-            COOKIES_EFFECTIVE_PATH = tmp
-        else:
-            COOKIES_EFFECTIVE_PATH = COOKIES_PATH
+        # Copie TOUJOURS vers un fichier inscriptible : /etc/secrets est en
+        # lecture seule sur Render et yt-dlp reecrit le jar (rotation PSIDTS).
+        fd, tmp = tempfile.mkstemp(prefix="cookies-", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+        COOKIES_EFFECTIVE_PATH = tmp
         COOKIES_STATS = {
             "lines": len(data_lines),
             "repaired": repaired > 0,
