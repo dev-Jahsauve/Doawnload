@@ -34,6 +34,8 @@ from urllib.parse import urlparse, parse_qs, quote
 
 PORT = int(os.environ.get("PORT", "9000"))
 COOKIES_PATH = os.environ.get("COOKIES_PATH", "")
+COOKIES_EFFECTIVE_PATH = ""  # chemin reel passe a yt-dlp (repare au demarrage si besoin)
+COOKIES_STATS = {"lines": 0, "repaired": False, "session_cookie": False}
 TUNNEL_SECRET = os.environ.get("TUNNEL_SECRET", "smartdownload-change-me")
 TUNNEL_TTL = int(os.environ.get("TUNNEL_TTL", "1800"))  # 30 min
 YT_DLP = os.environ.get("YT_DLP_BIN", "yt-dlp")
@@ -55,6 +57,55 @@ class ApiError(Exception):
         self.status = status
 
 
+def prepare_cookies_file():
+    """Charge le fichier cookies Netscape et le repare si les tabulations ont saute.
+
+    Un collage dans une interface web transforme souvent les tabulations en
+    espaces ; yt-dlp exige des tabulations. Les valeurs de cookies etant
+    URL-encodees (sans espace interne), on reconstruit chaque ligne.
+    """
+    global COOKIES_EFFECTIVE_PATH, COOKIES_STATS
+    if not COOKIES_PATH or not os.path.exists(COOKIES_PATH):
+        return
+    try:
+        with open(COOKIES_PATH, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        out, repaired = [], 0
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or line.lstrip().startswith("#"):
+                if stripped:
+                    out.append(line)
+                continue
+            if "\t" in line:
+                out.append(line)
+                continue
+            fields = line.split(None, 6)
+            if len(fields) == 7:
+                out.append("\t".join(fields))
+                repaired += 1
+            else:
+                out.append(line)
+        data_lines = [l for l in out if l.strip() and not l.lstrip().startswith("#")]
+        has_session = any("PSID" in l or "LOGIN_INFO" in l for l in data_lines)
+        if repaired:
+            fd, tmp = tempfile.mkstemp(prefix="cookies-", suffix=".txt")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("\n".join(out) + "\n")
+            COOKIES_EFFECTIVE_PATH = tmp
+        else:
+            COOKIES_EFFECTIVE_PATH = COOKIES_PATH
+        COOKIES_STATS = {
+            "lines": len(data_lines),
+            "repaired": repaired > 0,
+            "session_cookie": has_session,
+        }
+        print(f"[cookies] {len(data_lines)} lignes, reparees={repaired}, "
+              f"session={'oui' if has_session else 'non'}", flush=True)
+    except Exception as exc:
+        print("[cookies] erreur de lecture:", repr(exc), flush=True)
+
+
 def has_ffmpeg():
     return shutil.which("ffmpeg") is not None
 
@@ -66,8 +117,8 @@ def ytdlp_common_args():
     node = shutil.which("node")
     if node:
         args += ["--js-runtimes", f"node:{node}"]
-    if COOKIES_PATH and os.path.exists(COOKIES_PATH):
-        args += ["--cookies", COOKIES_PATH]
+    if COOKIES_EFFECTIVE_PATH:
+        args += ["--cookies", COOKIES_EFFECTIVE_PATH]
     return args
 
 
@@ -228,7 +279,11 @@ class Handler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "service": "smartdownload-extractor",
                 "backend": "yt-dlp",
-                "cookies": bool(COOKIES_PATH and os.path.exists(COOKIES_PATH)),
+                "cookies": bool(COOKIES_EFFECTIVE_PATH),
+                "cookies_lines": COOKIES_STATS["lines"],
+                "cookies_repaired": COOKIES_STATS["repaired"],
+                "session_cookie": COOKIES_STATS["session_cookie"],
+                "node": shutil.which("node"),
                 "ffmpeg": has_ffmpeg(),
             })
         if parsed.path == "/tunnel":
@@ -296,7 +351,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    prepare_cookies_file()
     print(f"SmartDownload extractor (yt-dlp) sur le port {PORT} — "
-          f"cookies={'oui' if COOKIES_PATH and os.path.exists(COOKIES_PATH) else 'non'}, "
+          f"cookies={'oui' if COOKIES_EFFECTIVE_PATH else 'non'} "
+          f"({COOKIES_STATS['lines']} lignes, session={'oui' if COOKIES_STATS['session_cookie'] else 'non'}), "
+          f"node={shutil.which('node') or 'absent'}, "
           f"ffmpeg={'oui' if has_ffmpeg() else 'non'}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
