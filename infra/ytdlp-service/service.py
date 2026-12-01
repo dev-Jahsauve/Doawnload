@@ -44,6 +44,7 @@ YT_DLP = os.environ.get("YT_DLP_BIN", "yt-dlp")
 POT_SERVER_DIR = os.environ.get("POT_SERVER_DIR", "/opt/bgutil/server")
 POT_URL = "http://127.0.0.1:4416"
 POT_ARGS = []  # rempli au demarrage si le serveur PO token repond
+POT_STATUS = "non demarre"  # diagnostic expose dans le health (sans secret)
 
 # Meme whitelist que lib/server/validators.ts — jamais de requete ailleurs.
 ALLOWED_HOSTS = {
@@ -120,26 +121,54 @@ def has_ffmpeg():
 def start_pot_server():
     """Demiare le serveur PO token (bgutil) : YouTube exige un jeton de preuve
     aux IP de datacenter, sinon "Sign in to confirm you're not a bot"."""
-    global POT_ARGS
+    global POT_ARGS, POT_STATUS
     main = os.path.join(POT_SERVER_DIR, "build", "main.js")
     node = shutil.which("node")
     if not os.path.exists(main) or not node:
-        print("[pot] serveur non installe, jetons indisponibles", flush=True)
+        POT_STATUS = "serveur absent (main.js ou node manquant)"
+        print("[pot]", POT_STATUS, flush=True)
         return
+    # Sortie capturee : exposee dans le health pour diagnostiquer un crash
+    log = open("/tmp/pot-server.log", "w")
     try:
-        subprocess.Popen([node, main], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen([node, main], stdout=log, stderr=subprocess.STDOUT)
     except Exception as exc:
-        print("[pot] demarrage impossible:", repr(exc), flush=True)
+        log.close()
+        POT_STATUS = f"demarrage impossible: {exc!r}"
+        print("[pot]", POT_STATUS, flush=True)
         return
-    for _ in range(20):
+    # Plan gratuit Render = CPU tres limite : demarrage lent possible
+    for i in range(60):
         try:
             urllib.request.urlopen(f"{POT_URL}/ping", timeout=1)
             POT_ARGS = ["--extractor-args", "youtubepot-bgutilhttp:base_url=" + POT_URL]
-            print("[pot] serveur pret, jetons actives", flush=True)
+            POT_STATUS = "actif"
+            print(f"[pot] serveur pret ({i * 0.5:.0f}s), jetons actives", flush=True)
             return
         except Exception:
             time.sleep(0.5)
-    print("[pot] serveur demarre mais sans reponse au ping", flush=True)
+    try:
+        log.flush()
+        tail = open("/tmp/pot-server.log", errors="replace").read()[-300:]
+    except Exception:
+        tail = ""
+    POT_STATUS = "sans reponse au ping: " + (tail.strip()[-200:] or "aucune sortie")
+    print("[pot]", POT_STATUS, flush=True)
+
+
+def recheck_pot():
+    """Re-teste le serveur PO token s'il n'etait pas pret au demarrage :
+    un ping de sante (UptimeRobot) suffit a l'activer plus tard."""
+    global POT_ARGS, POT_STATUS
+    if POT_ARGS:
+        return
+    try:
+        urllib.request.urlopen(f"{POT_URL}/ping", timeout=2)
+        POT_ARGS = ["--extractor-args", "youtubepot-bgutilhttp:base_url=" + POT_URL]
+        POT_STATUS = "actif (detecte tardivement)"
+        print("[pot] serveur pret lors d'une re-verif, jetons actives", flush=True)
+    except Exception:
+        pass
 
 
 def ytdlp_common_args():
@@ -335,6 +364,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/":
+            recheck_pot()
             return self._send_json({
                 "status": "ok",
                 "service": "smartdownload-extractor",
@@ -345,6 +375,7 @@ class Handler(BaseHTTPRequestHandler):
                 "session_cookie": COOKIES_STATS["session_cookie"],
                 "node": shutil.which("node"),
                 "pot": bool(POT_ARGS),
+                "pot_status": POT_STATUS,
                 "ffmpeg": has_ffmpeg(),
             })
         if parsed.path == "/tunnel":
