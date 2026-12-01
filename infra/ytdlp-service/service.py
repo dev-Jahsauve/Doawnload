@@ -31,6 +31,8 @@ import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
+import urllib.request
+import urllib.error
 
 PORT = int(os.environ.get("PORT", "9000"))
 COOKIES_PATH = os.environ.get("COOKIES_PATH", "")
@@ -39,6 +41,9 @@ COOKIES_STATS = {"lines": 0, "repaired": False, "session_cookie": False}
 TUNNEL_SECRET = os.environ.get("TUNNEL_SECRET", "smartdownload-change-me")
 TUNNEL_TTL = int(os.environ.get("TUNNEL_TTL", "1800"))  # 30 min
 YT_DLP = os.environ.get("YT_DLP_BIN", "yt-dlp")
+POT_SERVER_DIR = os.environ.get("POT_SERVER_DIR", "/opt/bgutil/server")
+POT_URL = "http://127.0.0.1:4416"
+POT_ARGS = []  # rempli au demarrage si le serveur PO token repond
 
 # Meme whitelist que lib/server/validators.ts — jamais de requete ailleurs.
 ALLOWED_HOSTS = {
@@ -112,6 +117,31 @@ def has_ffmpeg():
     return shutil.which("ffmpeg") is not None
 
 
+def start_pot_server():
+    """Demiare le serveur PO token (bgutil) : YouTube exige un jeton de preuve
+    aux IP de datacenter, sinon "Sign in to confirm you're not a bot"."""
+    global POT_ARGS
+    main = os.path.join(POT_SERVER_DIR, "build", "main.js")
+    node = shutil.which("node")
+    if not os.path.exists(main) or not node:
+        print("[pot] serveur non installe, jetons indisponibles", flush=True)
+        return
+    try:
+        subprocess.Popen([node, main], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as exc:
+        print("[pot] demarrage impossible:", repr(exc), flush=True)
+        return
+    for _ in range(20):
+        try:
+            urllib.request.urlopen(f"{POT_URL}/ping", timeout=1)
+            POT_ARGS = ["--extractor-args", "youtubepot-bgutilhttp:base_url=" + POT_URL]
+            print("[pot] serveur pret, jetons actives", flush=True)
+            return
+        except Exception:
+            time.sleep(0.5)
+    print("[pot] serveur demarre mais sans reponse au ping", flush=True)
+
+
 def ytdlp_common_args():
     args = [YT_DLP, "--no-playlist", "--no-warnings", "--no-progress", "--no-check-certificates"]
     # Runtime JavaScript explicite : par defaut yt-dlp n'active que deno, absent
@@ -121,6 +151,7 @@ def ytdlp_common_args():
         args += ["--js-runtimes", f"node:{node}"]
     if COOKIES_EFFECTIVE_PATH:
         args += ["--cookies", COOKIES_EFFECTIVE_PATH]
+    args += POT_ARGS
     return args
 
 
@@ -313,6 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                 "cookies_repaired": COOKIES_STATS["repaired"],
                 "session_cookie": COOKIES_STATS["session_cookie"],
                 "node": shutil.which("node"),
+                "pot": bool(POT_ARGS),
                 "ffmpeg": has_ffmpeg(),
             })
         if parsed.path == "/tunnel":
@@ -381,9 +413,11 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     prepare_cookies_file()
+    start_pot_server()
     print(f"SmartDownload extractor (yt-dlp) sur le port {PORT} — "
           f"cookies={'oui' if COOKIES_EFFECTIVE_PATH else 'non'} "
           f"({COOKIES_STATS['lines']} lignes, session={'oui' if COOKIES_STATS['session_cookie'] else 'non'}), "
+          f"pot={'oui' if POT_ARGS else 'non'}, "
           f"node={shutil.which('node') or 'absent'}, "
           f"ffmpeg={'oui' if has_ffmpeg() else 'non'}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
